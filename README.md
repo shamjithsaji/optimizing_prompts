@@ -55,3 +55,12 @@ retrieval and controlled prompt conditioning.
 - Enabled controlled grounding via dataset-specific injection (ON/OFF)
 
 **Status:** Completed
+
+
+## Phase 4 — Prompt Generation & LLM Execution
+- Implemented a prompt builder that combines modular prompt components
+- Enabled dataset grounding to be switched ON/OFF programmatically
+- Executed prompts using a fixed local LLaMA model via Ollama
+- Stored all generated responses in a structured CSV for evaluation
+
+**Status:** Completed
