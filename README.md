@@ -26,3 +26,12 @@ formats and evaluate their effects using automated metrics.
 ## Objective
 The objective is not to find a single best prompt, but to demonstrate that
 prompt effectiveness is context-dependent and driven by prompt components.
+
+## Question Datasets
+Two question sets are used:
+
+- Development set (`dev_questions.csv`): manually constructed questions used for
+  prompt experimentation and pipeline development.
+
+- Evaluation set (`test_questions.csv`): real-world career questions curated from
+  publicly available sources and used only for final evaluation.

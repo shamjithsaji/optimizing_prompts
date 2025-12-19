@@ -1,0 +1,21 @@
+question_id,question_text,job_category,source
+DEV1,How can a data analyst transition into a data scientist role?,Data,synthetic
+DEV2,What skills are required to move from software engineering to machine learning engineering?,Software,synthetic
+DEV3,What alternative career paths exist for a frontend developer?,Software,synthetic
+DEV4,How can a project manager move into a product management role?,Management,synthetic
+DEV5,What skills should a business analyst develop to enter data analytics?,Data,synthetic
+DEV6,How can a QA engineer transition into DevOps?,Software,synthetic
+DEV7,What are the key skill gaps for a data scientist moving into leadership?,Data,synthetic
+DEV8,How can a non-technical professional transition into a tech role?,General,synthetic
+DEV9,What career progression options are available after becoming a data engineer?,Data,synthetic
+DEV10,How can a data scientist transition into an AI research role?,Data,synthetic
+DEV11,What skills are needed to move from IT support to system administration?,Software,synthetic
+DEV12,How can a backend developer become a cloud architect?,Software,synthetic
+DEV13,What alternative careers can a software tester explore?,Software,synthetic
+DEV14,How can a marketing professional transition into data-driven marketing?,General,synthetic
+DEV15,What steps are required to move from junior to senior data analyst?,Data,synthetic
+DEV16,How can a technical professional move into a management role?,Management,synthetic
+DEV17,What skills are important for transitioning from academia to industry data science?,Data,synthetic
+DEV18,What career options exist for professionals with strong SQL skills?,Data,synthetic
+DEV19,How can a data analyst specialize in machine learning?,Data,synthetic
+DEV20,What are possible career paths after working as a business intelligence analyst?,Data,synthetic
