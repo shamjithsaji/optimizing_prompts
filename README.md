@@ -43,3 +43,15 @@ Two question sets are used:
 - Avoided full prompt construction to preserve experimental control
 
 **Status:** Completed
+
+Note: Authoritative ESCO and O*NET datasets are used as grounding sources.
+Only job titles and associated skills are extracted to maintain lightweight
+retrieval and controlled prompt conditioning.
+
+## Phase 3 — Lightweight Retrieval (O*NET / ESCO)
+- Extracted occupation–skill mappings from O*NET using direct SOC-based joins
+- Extracted occupation–skill mappings from ESCO using official relation tables
+- Standardized both sources into a common (occupation, skill, source) format
+- Enabled controlled grounding via dataset-specific injection (ON/OFF)
+
+**Status:** Completed
