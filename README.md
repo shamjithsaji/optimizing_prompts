@@ -64,3 +64,11 @@ retrieval and controlled prompt conditioning.
 - Stored all generated responses in a structured CSV for evaluation
 
 **Status:** Completed
+
+
+## Phase 5 — Automated Evaluation
+- Implemented LLM-as-a-Judge to score relevance, completeness, reasoning, and alignment
+- Added automatic metrics for verbosity and lexical diversity
+- Stored all evaluation results in a structured CSV for analysis
+
+**Status:** Completed
