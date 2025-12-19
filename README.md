@@ -35,3 +35,11 @@ Two question sets are used:
 
 - Evaluation set (`test_questions.csv`): real-world career questions curated from
   publicly available sources and used only for final evaluation.
+
+## Phase 2 — Prompt Component Design
+- Defined modular prompt components (role, task, grounding, reasoning, output format)
+- Stored each prompt component as a separate reusable file
+- Enabled component-level analysis by allowing prompt components to be switched on/off
+- Avoided full prompt construction to preserve experimental control
+
+**Status:** Completed
