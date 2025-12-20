@@ -1,25 +1,18 @@
+import pandas as pd
 import subprocess
-import csv
 from pathlib import Path
 from build_prompt import build_prompt
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "generation" / "outputs" / "responses.csv"
 
-# Example questions (Phase 1 dev set)
-questions = [
-    (1, "How can a data analyst transition into a data scientist role?"),
-    (2, "What skills are required for a software engineer to move into management?")
-]
+questions = pd.read_csv(ROOT / "data/questions/dev_questions.csv")
+onet = pd.read_csv(ROOT / "data/onet/onet_occupation_skills.csv")
+esco = pd.read_csv(ROOT / "data/esco/esco_occupation_skills.csv")
 
-# Example grounding text (placeholder)
-GROUNDING_TEXT = """
-Relevant career data:
-Job Role: Data Scientist
-- Python
-- Machine Learning
-- Statistics
-"""
+OUT = ROOT / "generation/outputs.csv"
+
+def retrieve_skills(df):
+    return "\n".join(df["skill"].dropna().unique()[:10])
 
 def run_llama(prompt):
     result = subprocess.run(
@@ -30,19 +23,38 @@ def run_llama(prompt):
     )
     return result.stdout.strip()
 
-with open(OUT, "w", newline="", encoding="utf-8") as f:
-    writer = csv.writer(f)
-    writer.writerow(["question_id", "grounding", "response"])
+rows = []
 
-    for qid, question in questions:
-        # Grounding OFF
-        prompt = build_prompt(question, grounding=False)
-        resp = run_llama(prompt)
-        writer.writerow([qid, "off", resp])
+for _, q in questions.iterrows():
+    for grounding in ["OFF", "ONET", "ESCO"]:
+        for reasoning in [0, 1]:
+            for constraints in [0, 1]:
 
-        # Grounding ON
-        prompt = build_prompt(question, grounding_text=GROUNDING_TEXT, grounding=True)
-        resp = run_llama(prompt)
-        writer.writerow([qid, "on", resp])
+                if grounding == "ONET":
+                    gtext = retrieve_skills(onet)
+                elif grounding == "ESCO":
+                    gtext = retrieve_skills(esco)
+                else:
+                    gtext = ""
 
-print("DONE ✔ Responses saved to:", OUT)
+                prompt = build_prompt(
+                    q.question_text,
+                    gtext,
+                    grounding != "OFF",
+                    reasoning,
+                    constraints
+                )
+
+                response = run_llama(prompt)
+
+                rows.append({
+                    "question_id": q.question_id,
+                    "job_category": q.job_category,
+                    "grounding": grounding,
+                    "reasoning": reasoning,
+                    "constraints": constraints,
+                    "response": response
+                })
+
+pd.DataFrame(rows).to_csv(OUT, index=False)
+print("DONE ✔ Generated responses:", len(rows))

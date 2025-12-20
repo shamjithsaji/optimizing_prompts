@@ -1,2 +1,0 @@
-Do not introduce information that is not supported by the provided career data.
-If information is missing, state this explicitly.
