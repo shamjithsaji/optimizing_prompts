@@ -2,6 +2,32 @@ import streamlit as st
 import pandas as pd
 import re
 from pathlib import Path
+ # -------------------------------------------------
+
+# OPTIONAL FUTURE EXTENSION (DOES NOT AFFECT CURRENT PIPELINE)
+
+# -------------------------------------------------
+
+uploaded_file = st.sidebar.file_uploader(
+
+    "Upload career questions (CSV/PDF) — future extension",
+
+    type=["csv", "pdf"]
+
+)
+ 
+if uploaded_file is not None:
+
+    st.sidebar.info(
+
+        "File uploaded successfully.\n\n"
+
+        "Note: This upload is NOT used in the current experiment.\n"
+
+        "The project currently runs on fixed DEV questions only."
+
+    )
+
  
 ROOT = Path(__file__).resolve().parents[1]
  
@@ -61,25 +87,6 @@ def parse_judge_scores(judge_text):
 # -------------------------------------------------
 st.set_page_config(layout="wide")
 st.title("Enhancing LLM Output by Optimizing Prompt Formats")
-# Live Experiment (Upload Questions)
-
-# ------------------------------------------------
-
-st.sidebar.markdown("## Live Experiment (Optional)")
-
-uploaded_file = st.sidebar.file_uploader(
-"Upload CSV with career questions",
-type=["csv"]
-)
-
-uploaded_questions = None
-
-if uploaded_file is not None:
-try:
-uploaded_questions = pd.read_csv(uploaded_file)
-st.sidebar.success("Questions uploaded successfully")
-except Exception as e:
-st.sidebar.error("Failed to read CSV file")
  
 st.markdown("""
 This interface explains the research pipeline step by step.
@@ -567,6 +574,7 @@ Prompt optimization is not about selecting one fixed prompt.
 It is about understanding **how prompt components interact**
 with the task and evaluation criteria to enhance LLM output quality.
 """)
+ 
  
  
  
