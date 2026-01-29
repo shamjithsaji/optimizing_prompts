@@ -1,202 +1,93 @@
-# Enhancing LLM Output by Optimizing Prompt Formats
+# Optimizing_Prompts
 
-## Overview
-This project studies how different prompt components influence the quality of
-Large Language Model (LLM) outputs for career-related questions.
 
-The LLM (LLaMA) remains fixed throughout the project. No fine-tuning or
-reinforcement learning is performed. Instead, we systematically vary prompt
-formats and evaluate their effects using automated metrics.
 
-## Key Constraints
-- Fixed LLM (LLaMA)
-- No model training or fine-tuning
-- Prompt components treated as modular units
-- Fully automated evaluation
-- Focus on analysis, not deployment
+## Getting started
 
-## Project Structure
-- data/        : career questions and structured datasets (O*NET, ESCO)
-- prompts/     : prompt components and templates
-- retrieval/   : lightweight dataset retrieval
-- generation/  : LLM execution
-- evaluation/  : automated scoring
-- analysis/    : aggregation and analysis of results
+To make it easy for you to get started with GitLab, here's a list of recommended next steps.
 
-## Objective
-The objective is not to find a single best prompt, but to demonstrate that
-prompt effectiveness is context-dependent and driven by prompt components.
+Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
 
-## Question Datasets
-Two question sets are used:
+## Add your files
 
-- Development set (`dev_questions.csv`): manually constructed questions used for
-  prompt experimentation and pipeline development.
+- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
+- [ ] [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
 
-- Evaluation set (`test_questions.csv`): real-world career questions curated from
-  publicly available sources and used only for final evaluation.
+```
+cd existing_repo
+git remote add origin https://gitlab.rz.uni-bamberg.de/ds/students/iproj-m/optimizing_prompts.git
+git branch -M master
+git push -uf origin master
+```
 
-## Phase 2 — Prompt Component Design
-- Defined modular prompt components (role, task, grounding, reasoning, output format)
-- Stored each prompt component as a separate reusable file
-- Enabled component-level analysis by allowing prompt components to be switched on/off
-- Avoided full prompt construction to preserve experimental control
+## Integrate with your tools
 
-**Status:** Completed
+- [ ] [Set up project integrations](https://gitlab.rz.uni-bamberg.de/ds/students/iproj-m/optimizing_prompts/-/settings/integrations)
 
-Note: Authoritative ESCO and O*NET datasets are used as grounding sources.
-Only job titles and associated skills are extracted to maintain lightweight
-retrieval and controlled prompt conditioning.
+## Collaborate with your team
 
-## Phase 3 — Lightweight Retrieval (O*NET / ESCO)
-- Extracted occupation–skill mappings from O*NET using direct SOC-based joins
-- Extracted occupation–skill mappings from ESCO using official relation tables
-- Standardized both sources into a common (occupation, skill, source) format
-- Enabled controlled grounding via dataset-specific injection (ON/OFF)
+- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
+- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
+- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
+- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
+- [ ] [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
 
-**Status:** Completed
+## Test and Deploy
 
+Use the built-in continuous integration in GitLab.
 
-## Phase 4 — Prompt Generation & LLM Execution
-- Implemented a prompt builder that combines modular prompt components
-- Enabled dataset grounding to be switched ON/OFF programmatically
-- Executed prompts using a fixed local LLaMA model via Ollama
-- Stored all generated responses in a structured CSV for evaluation
+- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
+- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
+- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
+- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
+- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
 
-**Status:** Completed
+***
 
+# Editing this README
 
-## Phase 5 — Automated Evaluation
-- Implemented LLM-as-a-Judge to score relevance, completeness, reasoning, and alignment
-- Added automatic metrics for verbosity and lexical diversity
-- Stored all evaluation results in a structured CSV for analysis
+When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
 
-**Status:** Completed
-Project Structure
-data/        : career questions and structured datasets (O*NET, ESCO)
-prompts/     : modular prompt components
-retrieval/   : lightweight dataset extraction and normalization
-generation/  : prompt construction and LLM execution
-evaluation/  : automated evaluation metrics
-analysis/    : aggregation and interpretation of results
+## Suggestions for a good README
 
-Objective
+Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
 
-The objective of this project is not to identify a single best prompt.
-Instead, the goal is to demonstrate that:
+## Name
+Choose a self-explaining name for your project.
 
-prompt effectiveness is context-dependent
+## Description
+Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
 
-individual prompt components contribute differently across tasks
+## Badges
+On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
 
-prompt quality emerges from component interactions, not fixed templates
+## Visuals
+Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
 
-Question Datasets
+## Installation
+Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
 
-Two question sets are defined:
+## Usage
+Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
 
-Development set (dev_questions.csv)
-Manually constructed career-related questions used for pipeline development,
-prompt experimentation, and debugging.
+## Support
+Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
 
-Evaluation set (test_questions.csv)
-Intended for real-world career questions curated from publicly available
-sources and reserved for final evaluation.
+## Roadmap
+If you have ideas for releases in the future, it is a good idea to list them in the README.
 
-Each question may optionally be assigned a job category
-(e.g., Data, Software, Management, General) to enable category-wise analysis.
+## Contributing
+State if you are open to contributions and what your requirements are for accepting them.
 
-Phase 2 — Prompt Component Design
+For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
 
-Defined modular prompt components (role, task, grounding, reasoning, output format, constraints, style)
+You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
 
-Stored each prompt component as a separate reusable file
+## Authors and acknowledgment
+Show your appreciation to those who have contributed to the project.
 
-Enabled component-level analysis by allowing components to be switched ON/OFF
+## License
+For open source projects, say how it is licensed.
 
-Avoided fixed prompt templates to preserve experimental control
-
-Status: Completed
-
-Note: Authoritative ESCO and O*NET datasets are used as grounding sources.
-Only job titles and associated skills are extracted to maintain lightweight
-retrieval and controlled prompt conditioning.
-
-Phase 3 — Lightweight Retrieval (O*NET / ESCO)
-
-Extracted occupation–skill mappings from O*NET using official SOC-based tables
-
-Extracted occupation–skill mappings from ESCO using official relation files
-
-Standardized both datasets into a common (occupation, skill, source) format
-
-Enabled dataset-specific grounding (ONET / ESCO / OFF) at prompt level
-
-Status: Completed
-
-Phase 4 — Prompt Generation & LLM Execution
-
-Implemented a prompt builder that combines modular prompt components
-
-Enabled dataset grounding, reasoning, and constraints to be toggled programmatically
-
-Executed prompts using a fixed local LLaMA model via Ollama
-
-Stored all generated responses in a structured CSV file
-
-Status: Completed
-
-Phase 5 — Automated Evaluation
-
-Implemented LLM-as-a-Judge to score:
-
-relevance
-
-completeness
-
-reasoning quality
-
-dataset alignment
-
-Added lightweight automated metrics:
-
-verbosity (response length)
-
-skill coverage (dataset-based string matching)
-
-TF-IDF cosine similarity (CPU-friendly lexical-semantic signal)
-
-Stored all evaluation results in a structured CSV for downstream analysis
-
-Status: Completed
-
-Phase 6 — Analysis and Interpretation
-
-Aggregated evaluation scores across prompt configurations
-
-Identified:
-
-best-performing prompt per job category
-
-best-performing prompt overall (qualified)
-
-Analyzed individual component effects (grounding, reasoning, constraints)
-
-Examined interaction effects between prompt components
-
-Demonstrated trade-offs between quality, verbosity, and grounding
-
-Status: Completed
-
-Key Findings
-
-No single prompt configuration performs best across all contexts
-
-Structured reasoning consistently improves output quality
-
-Dataset grounding provides task-dependent benefits
-
-Prompt components interact rather than contributing independently
-
-These results support the conclusion that prompt effectiveness is inherently
-context-dependent, rather than universal.
+## Project status
+If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
