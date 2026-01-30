@@ -5,17 +5,22 @@ COMP = ROOT / "prompts" / "components"
 
 
 def load(name: str) -> str:
-    return (COMP / name).read_text().strip()
+    """Load a prompt component file safely."""
+    path = COMP / name
+    if not path.exists():
+        raise FileNotFoundError(f"Prompt component not found: {path}")
+    return path.read_text(encoding="utf-8").strip()
 
 
 def build_prompt(
     question: str,
     grounding_mode: str,   # "OFF", "ONET", "ESCO"
     grounding_text: str,
-    reasoning: int,
-    constraints: int,
-    emotion: int,
+    reasoning: int,        # 0 = off, 1 = on
+    constraints: int,      # 0 = off, 1 = on
+    emotion: int,          # 0 = off, 1 = on
 ) -> str:
+    """Builds a modular prompt from experimental components."""
 
     parts = [
         load("C1_role.txt"),
@@ -28,7 +33,7 @@ def build_prompt(
     else:
         parts.append(load("C3_grounding_on.txt"))
         parts.append(f"Grounding source: {grounding_mode}")
-        parts.append(grounding_text)
+        parts.append(grounding_text.strip())
 
     # ---- C6: Constraints ----
     parts.append(
@@ -40,18 +45,16 @@ def build_prompt(
         load("C4_reasoning_on.txt") if reasoning else load("C4_reasoning_off.txt")
     )
 
-   # ---- C8: Emotion (stimulus-based) ----
-    if emotion == "on":
-        parts.append(load("C8_emotion_on.txt"))
-    else:
-        parts.append(load("C8_emotion_off.txt"))
-
+    # ---- C8: Emotion (stimulus-based) ----
+    parts.append(
+        load("C8_emotion_on.txt") if emotion else load("C8_emotion_off.txt")
+    )
 
     # ---- Fixed output + style ----
     parts.extend([
         load("C5_output.txt"),
         load("C7_style.txt"),
-        f"\nQuestion:\n{question}"
+        f"\nQuestion:\n{question.strip()}",
     ])
 
     return "\n\n".join(parts)
