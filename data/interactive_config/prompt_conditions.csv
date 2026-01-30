@@ -1,2 +1,3 @@
-Prompt ID,Grounding,Reasoning,Constraints
-P1,OFF,0,0
+Prompt ID,Grounding,Reasoning,Constraints,Emotion
+P1,ESCO,1,1,1
+P2,ESCO,1,1,0
