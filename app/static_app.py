@@ -334,15 +334,15 @@ def run_static_app():
         scores = pd.read_csv(ROOT / "evaluation" / "scores_combined.csv")
 
         # Normalize naming
-        if "reasoning_flag" not in scores.columns and "reasoning" in scores.columns:
-            scores = scores.rename(columns={"reasoning": "reasoning_flag"})
-        if "constraints_flag" not in scores.columns and "constraints" in scores.columns:
-            scores = scores.rename(columns={"constraints": "constraints_flag"})
+        if "reasoning" not in scores.columns and "reasoning" in scores.columns:
+            scores = scores.rename(columns={"reasoning": "reasoning"})
+        if "constraints" not in scores.columns and "constraints" in scores.columns:
+            scores = scores.rename(columns={"constraints": "constraints"})
 
-        if "reasoning_flag" not in scores.columns:
-            scores["reasoning_flag"] = 0
-        if "constraints_flag" not in scores.columns:
-            scores["constraints_flag"] = 0
+        if "reasoning" not in scores.columns:
+            scores["reasoning"] = 0
+        if "constraints" not in scores.columns:
+            scores["constraints"] = 0
         if "grounding" not in scores.columns:
             scores["grounding"] = "OFF"
         if "job_category" not in scores.columns:
@@ -354,7 +354,7 @@ def run_static_app():
         # Best prompt per job category
         st.subheader("Best Prompt per Job Category")
         best_job = (
-            scores.groupby(["job_category", "grounding", "reasoning_flag", "constraints_flag"], as_index=False)[
+            scores.groupby(["job_category", "grounding", "reasoning", "constraints"], as_index=False)[
                 ["Overall Score"]
             ]
             .mean()
@@ -368,7 +368,7 @@ def run_static_app():
         # Best prompt overall (✅ show ALL, not top-10)
         st.subheader("Best Prompt Overall Per Components")
         best_overall = (
-            scores.groupby(["grounding", "reasoning_flag", "constraints_flag"], as_index=False)[
+            scores.groupby(["grounding", "reasoning", "constraints"], as_index=False)[
                 ["Overall Score"]
             ]
             .mean()
@@ -388,19 +388,19 @@ def run_static_app():
         ).properties(title="Effect of Grounding")
 
         reasoning_chart = alt.Chart(
-            scores.groupby("reasoning_flag", as_index=False)["Overall Score"].mean()
+            scores.groupby("reasoning", as_index=False)["Overall Score"].mean()
         ).mark_bar().encode(
-            x="reasoning_flag:N",
+            x="reasoning:N",
             y="Overall Score:Q",
-            tooltip=["reasoning_flag", "Overall Score"]
+            tooltip=["reasoning", "Overall Score"]
         ).properties(title="Effect of Reasoning")
 
         constraints_chart = alt.Chart(
-            scores.groupby("constraints_flag", as_index=False)["Overall Score"].mean()
+            scores.groupby("constraints", as_index=False)["Overall Score"].mean()
         ).mark_bar().encode(
-            x="constraints_flag:N",
+            x="constraints:N",
             y="Overall Score:Q",
-            tooltip=["constraints_flag", "Overall Score"]
+            tooltip=["constraints", "Overall Score"]
         ).properties(title="Effect of Constraints")
 
         st.altair_chart(grounding_chart, use_container_width=True)
@@ -425,8 +425,8 @@ def run_static_app():
                 "question_id",
                 "job_category",
                 "grounding",
-                "reasoning_flag",
-                "constraints_flag",
+                "reasoning",
+                "constraints",
                 "Judge LLaMA",
                 "Judge Mistral",
                 "Judge Gap",
@@ -459,8 +459,8 @@ def run_static_app():
             tooltip=[
                 "job_category",
                 "grounding",
-                "reasoning_flag",
-                "constraints_flag",
+                "reasoning",
+                "constraints",
                 "Judge LLaMA",
                 "Judge Mistral",
                 "Judge Gap",
@@ -477,8 +477,8 @@ def run_static_app():
         ranking = best_overall.copy()
         ranking["config"] = (
             "G=" + ranking["grounding"].astype(str) +
-            " | R=" + ranking["reasoning_flag"].astype(str) +
-            " | C=" + ranking["constraints_flag"].astype(str)
+            " | R=" + ranking["reasoning"].astype(str) +
+            " | C=" + ranking["constraints"].astype(str)
         )
 
         rank_chart = alt.Chart(ranking).mark_bar().encode(

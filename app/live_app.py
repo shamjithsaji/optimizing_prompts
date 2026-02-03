@@ -124,6 +124,7 @@ def quality_from_judge(raw_text: str) -> float:
 
 
 def ensure_quality_columns(df: pd.DataFrame) -> pd.DataFrame:
+    # back-compat: your saved csv columns are judge_raw_llama / judge_raw_mistral
     if "judge_raw_llama" in df.columns:
         df["quality_llama"] = df["judge_raw_llama"].apply(quality_from_judge)
     else:
@@ -236,20 +237,19 @@ def build_prompt(grounding: str, reasoning: int, constraints: int, emotion: int,
 def config_label(row: pd.Series) -> str:
     parts = []
     parts.append(f"G={row.get('grounding', 'OFF')}")
-    parts.append(f"R={int(row.get('reasoning_flag', 0))}")
-    parts.append(f"C={int(row.get('constraints_flag', 0))}")
-    # Emotion may exist or not (future safe)
-    if "emotion_flag" in row.index:
-        parts.append(f"E={int(row.get('emotion_flag', 0))}")
+    parts.append(f"R={int(row.get('reasoning', 0))}")
+    parts.append(f"C={int(row.get('constraints', 0))}")
+    if "emotion" in row.index:
+        parts.append(f"E={int(row.get('emotion', 0))}")
     return " | ".join(parts)
 
 
 def varied_components(a: pd.Series, b: pd.Series) -> list[str]:
     check = [
         ("Grounding", "grounding"),
-        ("Reasoning", "reasoning_flag"),
-        ("Constraints", "constraints_flag"),
-        ("Emotion", "emotion_flag"),
+        ("Reasoning", "reasoning"),
+        ("Constraints", "constraints"),
+        ("Emotion", "emotion"),
     ]
     diffs = []
     for label, col in check:
@@ -365,9 +365,9 @@ def run_live_app():
                 "question_text": question_text,
                 "variant": "A",
                 "grounding": gA,
-                "reasoning_flag": int(rA),
-                "constraints_flag": int(cA),
-                "emotion_flag": int(eA),
+                "reasoning": int(rA),
+                "constraints": int(cA),
+                "emotion": int(eA),
                 "response": outA,
                 "gen_model": GEN_MODEL,
             },
@@ -376,9 +376,9 @@ def run_live_app():
                 "question_text": question_text,
                 "variant": "B",
                 "grounding": gB,
-                "reasoning_flag": int(rB),
-                "constraints_flag": int(cB),
-                "emotion_flag": int(eB),
+                "reasoning": int(rB),
+                "constraints": int(cB),
+                "emotion": int(eB),
                 "response": outB,
                 "gen_model": GEN_MODEL,
             },
@@ -410,7 +410,7 @@ QUESTION:
 ANSWER:
 {resp}
 """
-            return ollama_generate(OLLAMA_BASE_URL, jm, judge_prompt.strip(), temperature=0.0, timeout=300)
+            return ollama_generate(OLLAMA_BASE_URL, jm, judge_prompt.strip(), temperature=0.2, timeout=300)
 
         try:
             with st.spinner(f"Judging A with {JUDGE_MODEL_A}..."):
@@ -446,10 +446,10 @@ ANSWER:
 
         scored_recs = [
             {"question_id": qid, "question_text": question_text, "variant": "A", "grounding": gA,
-             "reasoning_flag": int(rA), "constraints_flag": int(cA), "emotion_flag": int(eA), "response": outA,
+             "reasoning": int(rA), "constraints": int(cA), "emotion": int(eA), "response": outA,
              "judge_raw_llama": jA_1_raw, "judge_raw_mistral": jA_2_raw, **mA},
             {"question_id": qid, "question_text": question_text, "variant": "B", "grounding": gB,
-             "reasoning_flag": int(rB), "constraints_flag": int(cB), "emotion_flag": int(eB), "response": outB,
+             "reasoning": int(rB), "constraints": int(cB), "emotion": int(eB), "response": outB,
              "judge_raw_llama": jB_1_raw, "judge_raw_mistral": jB_2_raw, **mB},
         ]
         pd.DataFrame(scored_recs).to_csv(OUT_SCORES, mode="a", header=not OUT_SCORES.exists(), index=False)
@@ -457,24 +457,39 @@ ANSWER:
         st.success(f"Saved: {OUT_RESULTS.name} and {OUT_SCORES.name}")
 
         # =========================================================
-        # FINDINGS & COMPARISON (DYNAMIC: show only what differs)
+        # FINDINGS & COMPARISON (FIXED)
+        #   ✅ Only selected question (qid)
+        #   ✅ Only show effects for components that differ (A vs B)
+        #   ✅ Graphs (Altair) only for affected components
         # =========================================================
 
+        # Load all history, compute quality columns
         live_df = pd.read_csv(OUT_SCORES)
         live_df = ensure_quality_columns(live_df)
 
-        for col in ["emotion_flag", "reasoning_flag", "constraints_flag"]:
+        # Make sure columns exist
+        for col in ["emotion", "reasoning", "constraints"]:
             if col not in live_df.columns:
                 live_df[col] = 0
 
+        # ✅ Filter to ONLY current question
+        live_df = live_df[live_df["question_id"] == qid].copy()
+
+        # Optional: only last N runs (keeps plots relevant)
+        N = 50
+        if len(live_df) > N:
+            live_df = live_df.tail(N).copy()
+
         st.markdown("## Findings & Comparison")
 
-        # ---- Current A vs B ----
+        # ---- Current A vs B (last run for this question) ----
         st.subheader("Current Prompt A vs Prompt B")
 
-        q_df = live_df[live_df["question_id"] == qid].copy()
+        q_df = live_df.copy()
         last_A = q_df[q_df["variant"] == "A"].tail(1)
         last_B = q_df[q_df["variant"] == "B"].tail(1)
+
+        diffs: list[str] = []
 
         if not last_A.empty and not last_B.empty:
             a = last_A.iloc[0]
@@ -513,58 +528,73 @@ ANSWER:
         else:
             st.info("No complete A & B rows found for this question yet.")
 
-        # ---- Aggregate runs ----
-        st.subheader("Aggregate Findings Across All Live Runs")
+        # ---- Aggregate runs (only this question) ----
+        st.subheader("Aggregate Findings (Only This Question)")
 
-        corr_live = live_df["quality_llama"].corr(live_df["quality_mistral"])
-        if pd.isna(corr_live):
-            corr_live = 0.0
-        st.metric("Live Judge Agreement (Pearson r)", f"{corr_live:.3f}")
+        if len(live_df) >= 2:
+            corr_live = live_df["quality_llama"].corr(live_df["quality_mistral"])
+            if pd.isna(corr_live):
+                corr_live = 0.0
+            st.metric("Judge Agreement (Pearson r)", f"{corr_live:.3f}")
+        else:
+            st.metric("Judge Agreement (Pearson r)", "n/a")
 
-        live_df["config"] = live_df.apply(config_label, axis=1)
+        # =========================================================
+        # Component Effects (ONLY show affected components)
+        # =========================================================
+        st.markdown("### Component Effects (Only Affected Components)")
 
-        st.markdown("### All Configurations (Ranked)")
-        best_overall = (
-            live_df.groupby(["config"], as_index=False)["avg_quality"]
-              .mean()
-              .sort_values("avg_quality", ascending=False)
-        )
-        st.dataframe(best_overall.reset_index(drop=True), use_container_width=True)
+        effect_map = {
+            "Grounding": "grounding",
+            "Reasoning": "reasoning",
+            "Constraints": "constraints",
+            "Emotion": "emotion",
+        }
 
-        st.markdown("### Component Effects (Avg Judge Quality)")
-        c1, c2, c3, c4 = st.columns(4)
+        if not diffs:
+            st.info("No component differs between A and B, so there are no component effects to plot.")
+        else:
+            # One column per affected component
+            cols = st.columns(len(diffs))
 
-        with c1:
-            st.markdown("**Grounding**")
-            st.dataframe(live_df.groupby("grounding", as_index=False)["avg_quality"].mean(), use_container_width=True)
+            for i, comp in enumerate(diffs):
+                col_name = effect_map.get(comp)
+                if not col_name or col_name not in live_df.columns:
+                    continue
 
-        with c2:
-            st.markdown("**Reasoning**")
-            st.dataframe(live_df.groupby("reasoning_flag", as_index=False)["avg_quality"].mean(), use_container_width=True)
+                with cols[i]:
+                    st.markdown(f"**{comp}**")
 
-        with c3:
-            st.markdown("**Constraints**")
-            st.dataframe(live_df.groupby("constraints_flag", as_index=False)["avg_quality"].mean(), use_container_width=True)
+                    tbl = (
+                        live_df.groupby(col_name, as_index=False)["avg_quality"]
+                        .mean()
+                        .sort_values(col_name)
+                    )
 
-        with c4:
-            st.markdown("**Emotion**")
-            emo_tbl = live_df.groupby("emotion_flag", as_index=False)["avg_quality"].mean()
-            emo_tbl["Emotion"] = emo_tbl["emotion_flag"].map({0: "OFF", 1: "ON"})
-            st.dataframe(emo_tbl[["Emotion", "avg_quality"]], use_container_width=True)
+                    # Table (clean labels)
+                    if col_name == "emotion":
+                        tbl["Emotion"] = tbl["emotion"].map({0: "OFF", 1: "ON"})
+                        st.dataframe(tbl[["Emotion", "avg_quality"]], use_container_width=True)
+                        chart_x = alt.X("Emotion:N", title=comp)
+                        chart_data = tbl.rename(columns={"Emotion": "Emotion"})
+                        x_field = "Emotion:N"
+                    else:
+                        st.dataframe(tbl, use_container_width=True)
+                        x_field = f"{col_name}:N"
+                        chart_x = alt.X(x_field, title=comp)
+                        chart_data = tbl
 
-        st.markdown("### Judge Agreement Scatter Plot")
-        scatter = alt.Chart(live_df).mark_circle(size=60).encode(
-            x="quality_llama:Q",
-            y="quality_mistral:Q",
-            tooltip=[
-                "question_id", "variant", "config",
-                "avg_quality", "skill_coverage", "tfidf_similarity", "semantic_similarity", "length"
-            ]
-        ).properties(title="LLaMA Judge vs Mistral Judge (Live Runs)")
-        st.altair_chart(scatter, use_container_width=True)
-
-        with st.expander("Show raw live results (interactive_scores.csv)"):
-            st.dataframe(live_df.tail(200), use_container_width=True)
+                    # Bar chart
+                    chart = (
+                        alt.Chart(chart_data)
+                        .mark_bar()
+                        .encode(
+                            x=chart_x,
+                            y=alt.Y("avg_quality:Q", title="Avg Judge Quality"),
+                            tooltip=[alt.Tooltip(x_field.split(":")[0], title=comp), "avg_quality:Q"],
+                        )
+                    )
+                    st.altair_chart(chart, use_container_width=True)
 
 
 if __name__ == "__main__":
