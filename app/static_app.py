@@ -366,7 +366,7 @@ def run_static_app():
         )
 
         # Best prompt overall (✅ show ALL, not top-10)
-        st.subheader("Best Prompt Overall Per Components")
+        st.subheader("Best performing Prompt ")
         best_overall = (
             scores.groupby(["grounding", "reasoning", "constraints"], as_index=False)[
                 ["Overall Score"]

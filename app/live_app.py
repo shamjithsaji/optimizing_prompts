@@ -585,16 +585,33 @@ ANSWER:
                         chart_data = tbl
 
                     # Bar chart
-                    chart = (
-                        alt.Chart(chart_data)
-                        .mark_bar()
-                        .encode(
-                            x=chart_x,
-                            y=alt.Y("avg_quality:Q", title="Avg Judge Quality"),
-                            tooltip=[alt.Tooltip(x_field.split(":")[0], title=comp), "avg_quality:Q"],
-                        )
-                    )
-                    st.altair_chart(chart, use_container_width=True)
+                    # Identify highest value
+        max_val = chart_data["avg_quality"].max()
+        
+        # Create color column
+        chart_data["color"] = chart_data["avg_quality"].apply(
+            lambda x: "green" if x == max_val else "red"
+        )
+        
+        chart = (
+            alt.Chart(chart_data)
+            .mark_bar()
+            .encode(
+                x=chart_x,
+                y=alt.Y("avg_quality:Q", title="Avg Judge Quality"),
+                color=alt.Color(
+                    "color:N",
+                    scale=alt.Scale(
+                        domain=["green", "red"],
+                        range=["#0C760C", "#8D0F01"]  # nicer green/red
+                    ),
+                    legend=None
+                ),
+                tooltip=[alt.Tooltip(x_field.split(":")[0], title=comp), "avg_quality:Q"],
+            )
+        )
+        
+        st.altair_chart(chart, use_container_width=True)
 
 
 if __name__ == "__main__":
