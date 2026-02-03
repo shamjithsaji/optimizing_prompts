@@ -231,7 +231,9 @@ def build_prompt(grounding: str, reasoning: int, constraints: int, emotion: int,
 
 
 # ============================================================
-# Dynamic comparison helpers (shows any variable that differs)
+# Dynamic comparison helpers
+#   ✅ IMPORTANT: uses your current column names:
+#       grounding, reasoning, constraints, emotion
 # ============================================================
 
 def config_label(row: pd.Series) -> str:
@@ -239,8 +241,7 @@ def config_label(row: pd.Series) -> str:
     parts.append(f"G={row.get('grounding', 'OFF')}")
     parts.append(f"R={int(row.get('reasoning', 0))}")
     parts.append(f"C={int(row.get('constraints', 0))}")
-    if "emotion" in row.index:
-        parts.append(f"E={int(row.get('emotion', 0))}")
+    parts.append(f"E={int(row.get('emotion', 0))}")
     return " | ".join(parts)
 
 
@@ -251,7 +252,7 @@ def varied_components(a: pd.Series, b: pd.Series) -> list[str]:
         ("Constraints", "constraints"),
         ("Emotion", "emotion"),
     ]
-    diffs = []
+    diffs: list[str] = []
     for label, col in check:
         if col in a.index and col in b.index:
             if str(a.get(col)) != str(b.get(col)):
@@ -345,6 +346,9 @@ def run_live_app():
     run = st.button("Run LLM (Compare A vs B)", type="primary")
 
     if run:
+        # ✅ run_id ensures A and B belong to same click/run
+        run_id = pd.Timestamp.utcnow().strftime("%Y%m%d-%H%M%S-%f")
+
         with st.spinner("Generating response A..."):
             outA = ollama_generate(OLLAMA_BASE_URL, GEN_MODEL, promptA, temperature=TEMP)
         with st.spinner("Generating response B..."):
@@ -358,9 +362,10 @@ def run_live_app():
             st.markdown("### Response B")
             st.markdown(outB)
 
-        # Save raw generations
+        # Save raw generations (include run_id)
         recs = [
             {
+                "run_id": run_id,
                 "question_id": qid,
                 "question_text": question_text,
                 "variant": "A",
@@ -372,6 +377,7 @@ def run_live_app():
                 "gen_model": GEN_MODEL,
             },
             {
+                "run_id": run_id,
                 "question_id": qid,
                 "question_text": question_text,
                 "variant": "B",
@@ -410,7 +416,8 @@ QUESTION:
 ANSWER:
 {resp}
 """
-            return ollama_generate(OLLAMA_BASE_URL, jm, judge_prompt.strip(), temperature=0.2, timeout=300)
+            # judge temperature should be 0 for stability
+            return ollama_generate(OLLAMA_BASE_URL, jm, judge_prompt.strip(), temperature=0.0, timeout=300)
 
         try:
             with st.spinner(f"Judging A with {JUDGE_MODEL_A}..."):
@@ -444,11 +451,12 @@ ANSWER:
         ]
         st.dataframe(pd.DataFrame(eval_rows), use_container_width=True)
 
+        # Save scored generations (include run_id)
         scored_recs = [
-            {"question_id": qid, "question_text": question_text, "variant": "A", "grounding": gA,
+            {"run_id": run_id, "question_id": qid, "question_text": question_text, "variant": "A", "grounding": gA,
              "reasoning": int(rA), "constraints": int(cA), "emotion": int(eA), "response": outA,
              "judge_raw_llama": jA_1_raw, "judge_raw_mistral": jA_2_raw, **mA},
-            {"question_id": qid, "question_text": question_text, "variant": "B", "grounding": gB,
+            {"run_id": run_id, "question_id": qid, "question_text": question_text, "variant": "B", "grounding": gB,
              "reasoning": int(rB), "constraints": int(cB), "emotion": int(eB), "response": outB,
              "judge_raw_llama": jB_1_raw, "judge_raw_mistral": jB_2_raw, **mB},
         ]
@@ -457,37 +465,41 @@ ANSWER:
         st.success(f"Saved: {OUT_RESULTS.name} and {OUT_SCORES.name}")
 
         # =========================================================
-        # FINDINGS & COMPARISON (FIXED)
-        #   ✅ Only selected question (qid)
-        #   ✅ Only show effects for components that differ (A vs B)
-        #   ✅ Graphs (Altair) only for affected components
+        # FINDINGS & COMPARISON
+        #   ✅ only selected question (qid)
+        #   ✅ compare A vs B from SAME run_id
+        #   ✅ show graphs only for affected components
+        #   ✅ green=best, red=worst
         # =========================================================
 
-        # Load all history, compute quality columns
         live_df = pd.read_csv(OUT_SCORES)
         live_df = ensure_quality_columns(live_df)
 
-        # Make sure columns exist
         for col in ["emotion", "reasoning", "constraints"]:
             if col not in live_df.columns:
                 live_df[col] = 0
 
-        # ✅ Filter to ONLY current question
+        # Only this question
         live_df = live_df[live_df["question_id"] == qid].copy()
 
-        # Optional: only last N runs (keeps plots relevant)
+        # Only last N rows for this question (optional)
         N = 50
         if len(live_df) > N:
             live_df = live_df.tail(N).copy()
 
         st.markdown("## Findings & Comparison")
 
-        # ---- Current A vs B (last run for this question) ----
+        # Compare within latest run_id (most recent click/run)
+        if "run_id" in live_df.columns and not live_df.empty:
+            last_run_id = live_df["run_id"].iloc[-1]
+            run_df = live_df[live_df["run_id"] == last_run_id].copy()
+        else:
+            run_df = live_df.copy()
+
         st.subheader("Current Prompt A vs Prompt B")
 
-        q_df = live_df.copy()
-        last_A = q_df[q_df["variant"] == "A"].tail(1)
-        last_B = q_df[q_df["variant"] == "B"].tail(1)
+        last_A = run_df[run_df["variant"] == "A"].tail(1)
+        last_B = run_df[run_df["variant"] == "B"].tail(1)
 
         diffs: list[str] = []
 
@@ -526,11 +538,10 @@ ANSWER:
             else:
                 st.info("🤝 Tie on avg judge quality.")
         else:
-            st.info("No complete A & B rows found for this question yet.")
+            st.info("No complete A & B rows found for the latest run.")
 
-        # ---- Aggregate runs (only this question) ----
+        # Aggregate stats (this question only)
         st.subheader("Aggregate Findings (Only This Question)")
-
         if len(live_df) >= 2:
             corr_live = live_df["quality_llama"].corr(live_df["quality_mistral"])
             if pd.isna(corr_live):
@@ -539,9 +550,7 @@ ANSWER:
         else:
             st.metric("Judge Agreement (Pearson r)", "n/a")
 
-        # =========================================================
-        # Component Effects (ONLY show affected components)
-        # =========================================================
+        # Component Effects (only affected)
         st.markdown("### Component Effects (Only Affected Components)")
 
         effect_map = {
@@ -554,9 +563,7 @@ ANSWER:
         if not diffs:
             st.info("No component differs between A and B, so there are no component effects to plot.")
         else:
-            # One column per affected component
             cols = st.columns(len(diffs))
-
             for i, comp in enumerate(diffs):
                 col_name = effect_map.get(comp)
                 if not col_name or col_name not in live_df.columns:
@@ -571,47 +578,40 @@ ANSWER:
                         .sort_values(col_name)
                     )
 
-                    # Table (clean labels)
                     if col_name == "emotion":
                         tbl["Emotion"] = tbl["emotion"].map({0: "OFF", 1: "ON"})
                         st.dataframe(tbl[["Emotion", "avg_quality"]], use_container_width=True)
                         chart_x = alt.X("Emotion:N", title=comp)
-                        chart_data = tbl.rename(columns={"Emotion": "Emotion"})
-                        x_field = "Emotion:N"
+                        chart_data = tbl[["Emotion", "avg_quality"]].copy()
+                        x_field = "Emotion"
                     else:
                         st.dataframe(tbl, use_container_width=True)
-                        x_field = f"{col_name}:N"
-                        chart_x = alt.X(x_field, title=comp)
-                        chart_data = tbl
+                        chart_x = alt.X(f"{col_name}:N", title=comp)
+                        chart_data = tbl[[col_name, "avg_quality"]].copy()
+                        x_field = col_name
 
-                    # Bar chart
-                    # Identify highest value
-        max_val = chart_data["avg_quality"].max()
-        
-        # Create color column
-        chart_data["color"] = chart_data["avg_quality"].apply(
-            lambda x: "green" if x == max_val else "red"
-        )
-        
-        chart = (
-            alt.Chart(chart_data)
-            .mark_bar()
-            .encode(
-                x=chart_x,
-                y=alt.Y("avg_quality:Q", title="Avg Judge Quality"),
-                color=alt.Color(
-                    "color:N",
-                    scale=alt.Scale(
-                        domain=["green", "red"],
-                        range=["#0C760C", "#8D0F01"]  # nicer green/red
-                    ),
-                    legend=None
-                ),
-                tooltip=[alt.Tooltip(x_field.split(":")[0], title=comp), "avg_quality:Q"],
-            )
-        )
-        
-        st.altair_chart(chart, use_container_width=True)
+                    # ✅ green best, red worst
+                    max_val = chart_data["avg_quality"].max()
+                    chart_data["color"] = chart_data["avg_quality"].apply(
+                        lambda x: "green" if x == max_val else "red"
+                    )
+
+                    chart = (
+                        alt.Chart(chart_data)
+                        .mark_bar()
+                        .encode(
+                            x=chart_x,
+                            y=alt.Y("avg_quality:Q", title="Avg Judge Quality"),
+                            color=alt.Color(
+                                "color:N",
+                                scale=alt.Scale(domain=["green", "red"], range=["#0C760C", "#8D0F01"]),
+                                legend=None,
+                            ),
+                            tooltip=[alt.Tooltip(f"{x_field}:N", title=comp),
+                                     alt.Tooltip("avg_quality:Q", format=".3f")],
+                        )
+                    )
+                    st.altair_chart(chart, use_container_width=True)
 
 
 if __name__ == "__main__":
