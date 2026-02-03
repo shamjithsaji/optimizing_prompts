@@ -38,12 +38,12 @@ GEN_MODEL = os.environ.get("OLLAMA_MODEL", "llama3")
 JUDGE_MODEL_A = os.environ.get("OLLAMA_JUDGE_MODEL", "llama3.2:3b")
 JUDGE_MODEL_B = os.environ.get("OLLAMA_JUDGE_MODEL_2", "mistral:7b")
 
-# ✅ Fixed temperature (do NOT expose as slider)
+# Fixed temperature (do NOT expose as slider)
 TEMP = float(os.environ.get("OLLAMA_TEMPERATURE", "0.2"))
 
 
 # ============================================================
-# Robust Ollama client (fixes /api/generate 404)
+# Robust Ollama client
 # ============================================================
 
 def ollama_generate(
@@ -106,7 +106,7 @@ def check_ollama_health(base_url: str) -> Tuple[bool, str]:
 
 
 # ============================================================
-# Judge parsing + quality
+# Judge parsing + quality (judge score 1–5 averaged)
 # ============================================================
 
 def parse_judge_scores(text: str) -> Dict[str, int]:
@@ -230,6 +230,36 @@ def build_prompt(grounding: str, reasoning: int, constraints: int, emotion: int,
 
 
 # ============================================================
+# Dynamic comparison helpers (shows any variable that differs)
+# ============================================================
+
+def config_label(row: pd.Series) -> str:
+    parts = []
+    parts.append(f"G={row.get('grounding', 'OFF')}")
+    parts.append(f"R={int(row.get('reasoning_flag', 0))}")
+    parts.append(f"C={int(row.get('constraints_flag', 0))}")
+    # Emotion may exist or not (future safe)
+    if "emotion_flag" in row.index:
+        parts.append(f"E={int(row.get('emotion_flag', 0))}")
+    return " | ".join(parts)
+
+
+def varied_components(a: pd.Series, b: pd.Series) -> list[str]:
+    check = [
+        ("Grounding", "grounding"),
+        ("Reasoning", "reasoning_flag"),
+        ("Constraints", "constraints_flag"),
+        ("Emotion", "emotion_flag"),
+    ]
+    diffs = []
+    for label, col in check:
+        if col in a.index and col in b.index:
+            if str(a.get(col)) != str(b.get(col)):
+                diffs.append(label)
+    return diffs
+
+
+# ============================================================
 # Main Streamlit app
 # ============================================================
 
@@ -237,7 +267,7 @@ def run_live_app():
     st.set_page_config(layout="wide")
     st.title("Live Prompt Optimization (Interactive)")
 
-    # Sidebar locked configuration (no user edits)
+    # Sidebar locked configuration
     st.sidebar.markdown("## Fixed Configuration")
     ok, msg = check_ollama_health(OLLAMA_BASE_URL)
     if ok:
@@ -275,7 +305,7 @@ def run_live_app():
     )
     question_text = q_map.get(qid, "")
 
-    # Config selectors (prompt components only)
+    # Config selectors
     st.markdown("### Prompt A")
     colA1, colA2, colA3, colA4 = st.columns(4)
     with colA1:
@@ -427,19 +457,21 @@ ANSWER:
         st.success(f"Saved: {OUT_RESULTS.name} and {OUT_SCORES.name}")
 
         # =========================================================
-        # FINDINGS & COMPARISON (LIKE STATIC)
+        # FINDINGS & COMPARISON (DYNAMIC: show only what differs)
         # =========================================================
 
         live_df = pd.read_csv(OUT_SCORES)
         live_df = ensure_quality_columns(live_df)
 
-        # ✅ make sure emotion exists
-        if "emotion_flag" not in live_df.columns:
-            live_df["emotion_flag"] = 0
+        for col in ["emotion_flag", "reasoning_flag", "constraints_flag"]:
+            if col not in live_df.columns:
+                live_df[col] = 0
 
         st.markdown("## Findings & Comparison")
 
-        st.subheader(" Current Prompt A vs Prompt B ")
+        # ---- Current A vs B ----
+        st.subheader("Current Prompt A vs Prompt B")
+
         q_df = live_df[live_df["question_id"] == qid].copy()
         last_A = q_df[q_df["variant"] == "A"].tail(1)
         last_B = q_df[q_df["variant"] == "B"].tail(1)
@@ -448,54 +480,58 @@ ANSWER:
             a = last_A.iloc[0]
             b = last_B.iloc[0]
 
-            emoA = "ON" if int(a.get("emotion_flag", 0)) == 1 else "OFF"
-            emoB = "ON" if int(b.get("emotion_flag", 0)) == 1 else "OFF"
+            diffs = varied_components(a, b)
+            if diffs:
+                st.caption("Compared components: " + ", ".join(diffs))
+            else:
+                st.caption("Compared components: (none detected — A and B config look identical)")
 
             compare_df = pd.DataFrame([
                 {"Variant": "A",
-                 "Config": f"G={a['grounding']} | R={a['reasoning_flag']} | C={a['constraints_flag']} | Emotion={emoA}",
-                 "Avg Judge Quality": round(a["avg_quality"], 3),
-                 "Skill Coverage": round(a.get("skill_coverage", 0.0), 4),
-                 "TF-IDF": round(a.get("tfidf_similarity", 0.0), 4),
-                 "Semantic (SBERT)": round(a.get("semantic_similarity", 0.0), 4),
+                 "Config": config_label(a),
+                 "Avg Judge Quality": round(float(a.get("avg_quality", 0.0)), 3),
+                 "Skill Coverage": round(float(a.get("skill_coverage", 0.0)), 4),
+                 "TF-IDF": round(float(a.get("tfidf_similarity", 0.0)), 4),
+                 "Semantic (SBERT)": round(float(a.get("semantic_similarity", 0.0)), 4),
                  "Length": int(a.get("length", 0))},
                 {"Variant": "B",
-                 "Config": f"G={b['grounding']} | R={b['reasoning_flag']} | C={b['constraints_flag']} | Emotion={emoB}",
-                 "Avg Judge Quality": round(b["avg_quality"], 3),
-                 "Skill Coverage": round(b.get("skill_coverage", 0.0), 4),
-                 "TF-IDF": round(b.get("tfidf_similarity", 0.0), 4),
-                 "Semantic (SBERT)": round(b.get("semantic_similarity", 0.0), 4),
+                 "Config": config_label(b),
+                 "Avg Judge Quality": round(float(b.get("avg_quality", 0.0)), 3),
+                 "Skill Coverage": round(float(b.get("skill_coverage", 0.0)), 4),
+                 "TF-IDF": round(float(b.get("tfidf_similarity", 0.0)), 4),
+                 "Semantic (SBERT)": round(float(b.get("semantic_similarity", 0.0)), 4),
                  "Length": int(b.get("length", 0))},
             ])
             st.dataframe(compare_df, use_container_width=True)
 
-            if a["avg_quality"] > b["avg_quality"]:
-                st.success(f"🏆 Winner: Prompt A (avg_quality={a['avg_quality']:.3f})")
-            elif b["avg_quality"] > a["avg_quality"]:
-                st.success(f"🏆 Winner: Prompt B (avg_quality={b['avg_quality']:.3f})")
+            if float(a.get("avg_quality", 0.0)) > float(b.get("avg_quality", 0.0)):
+                st.success(f"🏆 Winner: Prompt A (avg_quality={float(a.get('avg_quality', 0.0)):.3f})")
+            elif float(b.get("avg_quality", 0.0)) > float(a.get("avg_quality", 0.0)):
+                st.success(f"🏆 Winner: Prompt B (avg_quality={float(b.get('avg_quality', 0.0)):.3f})")
             else:
                 st.info("🤝 Tie on avg judge quality.")
         else:
             st.info("No complete A & B rows found for this question yet.")
 
-        # ---------------------------------------------------------
-        # Aggregate findings like static (NOW includes Emotion)
-        # ---------------------------------------------------------
+        # ---- Aggregate runs ----
+        st.subheader("Aggregate Findings Across All Live Runs")
 
-        st.subheader("📊 Aggregate Findings Across All Live Runs")
         corr_live = live_df["quality_llama"].corr(live_df["quality_mistral"])
+        if pd.isna(corr_live):
+            corr_live = 0.0
         st.metric("Live Judge Agreement (Pearson r)", f"{corr_live:.3f}")
 
-        st.markdown("### Best Configurations")
-        best_overall = (
-            live_df.groupby(["grounding", "reasoning_flag", "constraints_flag", "emotion_flag"], as_index=False)["avg_quality"]
-            .mean()
-            .sort_values("avg_quality", ascending=False)
-        )
-        best_overall["Emotion"] = best_overall["emotion_flag"].map({0: "OFF", 1: "ON"})
-        st.dataframe(best_overall.head(10).reset_index(drop=True), use_container_width=True)
+        live_df["config"] = live_df.apply(config_label, axis=1)
 
-        st.markdown("### 🧩 Component Effects (Avg Quality)")
+        st.markdown("### All Configurations (Ranked)")
+        best_overall = (
+            live_df.groupby(["config"], as_index=False)["avg_quality"]
+              .mean()
+              .sort_values("avg_quality", ascending=False)
+        )
+        st.dataframe(best_overall.reset_index(drop=True), use_container_width=True)
+
+        st.markdown("### Component Effects (Avg Judge Quality)")
         c1, c2, c3, c4 = st.columns(4)
 
         with c1:
@@ -514,44 +550,17 @@ ANSWER:
             st.markdown("**Emotion**")
             emo_tbl = live_df.groupby("emotion_flag", as_index=False)["avg_quality"].mean()
             emo_tbl["Emotion"] = emo_tbl["emotion_flag"].map({0: "OFF", 1: "ON"})
-            st.dataframe(emo_tbl[["Emotion", "avg_quality"]].rename(columns={"avg_quality": "avg_quality"}), use_container_width=True)
-
-       
-        # Emotion chart (explicit)
-        emo_effect = live_df.groupby("emotion_flag", as_index=False)["avg_quality"].mean()
-        emo_effect["Emotion"] = emo_effect["emotion_flag"].map({0: "OFF", 1: "ON"})
-        st.altair_chart(
-            alt.Chart(emo_effect).mark_bar().encode(
-                x="Emotion:N",
-                y="avg_quality:Q",
-                tooltip=["Emotion", "avg_quality"]
-            ).properties(title="Effect of Emotion (Live Runs)"),
-            use_container_width=True
-        )
-
-        # Interaction: Emotion × Grounding (master-level)
-        st.markdown("### Interaction: Emotion × Grounding")
-        interaction = live_df.groupby(["grounding", "emotion_flag"], as_index=False)["avg_quality"].mean()
-        interaction["Emotion"] = interaction["emotion_flag"].map({0: "OFF", 1: "ON"})
-        interaction_chart = alt.Chart(interaction).mark_bar().encode(
-            x="grounding:N",
-            y="avg_quality:Q",
-            column="Emotion:N",
-            tooltip=["grounding", "Emotion", "avg_quality"]
-        ).properties(title="Emotion × Grounding Interaction (Live Runs)")
-        st.altair_chart(interaction_chart, use_container_width=True)
+            st.dataframe(emo_tbl[["Emotion", "avg_quality"]], use_container_width=True)
 
         st.markdown("### Judge Agreement Scatter Plot")
-        scatter = (
-            alt.Chart(live_df).mark_circle(size=60).encode(
-                x="quality_llama:Q",
-                y="quality_mistral:Q",
-                tooltip=[
-                    "question_id", "variant", "grounding",
-                    "reasoning_flag", "constraints_flag", "emotion_flag", "avg_quality"
-                ]
-            ).properties(title="LLaMA Judge vs Mistral Judge (Live Runs)")
-        )
+        scatter = alt.Chart(live_df).mark_circle(size=60).encode(
+            x="quality_llama:Q",
+            y="quality_mistral:Q",
+            tooltip=[
+                "question_id", "variant", "config",
+                "avg_quality", "skill_coverage", "tfidf_similarity", "semantic_similarity", "length"
+            ]
+        ).properties(title="LLaMA Judge vs Mistral Judge (Live Runs)")
         st.altair_chart(scatter, use_container_width=True)
 
         with st.expander("Show raw live results (interactive_scores.csv)"):

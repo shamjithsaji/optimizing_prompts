@@ -1,344 +1,429 @@
-#!/usr/bin/env python3
-"""
-analysis/analyze.py
--------------------
-Analyzes evaluation results produced by evaluate.py.
+def run_static_app():
+    import streamlit as st
+    import pandas as pd
+    import re
+    from pathlib import Path
+    import altair as alt
+    from typing import Dict
 
-Reads:
-  evaluation/scores_combined.csv
+    ROOT = Path(__file__).resolve().parents[1]
 
-Writes (CSV) into:
-  evaluation/analysis/
-    - summary_overall.csv
-    - best_overall_per_judge_llama.csv
-    - best_overall_per_judge_mistral.csv
-    - best_overall_combined.csv
-    - best_per_job_category_llama.csv
-    - best_per_job_category_mistral.csv
-    - component_effects_llama.csv
-    - component_effects_mistral.csv
-    - judge_disagreements_top10.csv
+    # -------------------------------------------------
+    # Prompt conditions
+    # -------------------------------------------------
+    conditions = [
+        ("P1", "OFF", 0, 0),
+        ("P2", "OFF", 0, 1),
+        ("P3", "OFF", 1, 0),
+        ("P4", "OFF", 1, 1),
+        ("P5", "ONET", 0, 0),
+        ("P6", "ONET", 0, 1),
+        ("P7", "ONET", 1, 0),
+        ("P8", "ONET", 1, 1),
+        ("P9", "ESCO", 0, 0),
+        ("P10", "ESCO", 0, 1),
+        ("P11", "ESCO", 1, 0),
+        ("P12", "ESCO", 1, 1),
+    ]
 
-Console:
-  Prints judge agreement + best configs + component effects + disagreements.
-"""
+    # =========================================================
+    # Unified score settings (ALL components computed on 1–5 internally)
+    # UI will NOT show "1–5" in labels (professional).
+    # =========================================================
+    # Judge Average = mean of (LLaMA judge score, Mistral judge score) when both exist.
+    # Each judge score = mean of 4 rubric dimensions: relevance/completeness/reasoning/alignment.
+    WEIGHTS: Dict[str, float] = {
+        "Judge Average": 0.45,
+        "Semantic Similarity": 0.20,
+        "TF-IDF Similarity": 0.15,
+        "Skill Coverage": 0.15,
+        "Length Score": 0.05,
+    }
 
-from __future__ import annotations
+    # -------------------------------------------------
+    # Helpers
+    # -------------------------------------------------
+    def clamp(x: float, lo: float, hi: float) -> float:
+        try:
+            v = float(x)
+        except Exception:
+            return lo
+        return max(lo, min(hi, v))
 
-import re
-import sys
-from pathlib import Path
+    def metric_0to1_to_score(x) -> float:
+        """
+        For metrics that are naturally 0–1 (skill_coverage / tfidf / semantic):
+          score = 1 + 4*x   -> maps 0->1 and 1->5
+        """
+        try:
+            v = float(x)
+        except Exception:
+            v = 0.0
+        v = clamp(v, 0.0, 1.0)
+        return 1.0 + 4.0 * v
 
-import pandas as pd
+    def robust_length_to_score(length_series: pd.Series, low_q: float = 0.05, high_q: float = 0.95) -> pd.Series:
+        """
+        Robustly scale length to [1,5] using 5th/95th percentiles.
+        This avoids extreme outliers dominating.
+        """
+        s = pd.to_numeric(length_series, errors="coerce")
+        lo = s.quantile(low_q)
+        hi = s.quantile(high_q)
 
+        # degenerate fallback
+        if pd.isna(lo) or pd.isna(hi) or hi <= lo:
+            out = s.copy()
+            out[:] = 3.0
+            out[s.isna()] = 1.0
+            return out
 
-# ============================================================
-# Paths
-# ============================================================
+        norm01 = (s - lo) / (hi - lo)
+        norm01 = norm01.clip(0, 1).fillna(0.0)
+        return 1.0 + 4.0 * norm01
 
-ROOT = Path(__file__).resolve().parents[1]
-INPUT = ROOT / "evaluation" / "scores_combined.csv"
-OUTDIR = ROOT / "evaluation" / "analysis"
-OUTDIR.mkdir(parents=True, exist_ok=True)
+    # -------------------------------------------------
+    # Judge parsing (accept ":" or "="; outputs score on 1–5 internally)
+    # -------------------------------------------------
+    SCORE_KEYS = ("relevance", "completeness", "reasoning", "alignment")
 
-
-# ============================================================
-# Column normalization
-# ============================================================
-
-def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Normalize expected column names across pipeline versions."""
-    # flags
-    if "reasoning_flag" not in df.columns and "reasoning" in df.columns:
-        df = df.rename(columns={"reasoning": "reasoning_flag"})
-    if "constraints_flag" not in df.columns and "constraints" in df.columns:
-        df = df.rename(columns={"constraints": "constraints_flag"})
-
-    # defaults if missing
-    if "reasoning_flag" not in df.columns:
-        df["reasoning_flag"] = 0
-    if "constraints_flag" not in df.columns:
-        df["constraints_flag"] = 0
-    if "grounding" not in df.columns:
-        df["grounding"] = "OFF"
-    if "job_category" not in df.columns:
-        df["job_category"] = "unknown"
-
-    return df
-
-
-# ============================================================
-# Judge parsing
-# ============================================================
-
-SCORE_KEYS = ("relevance", "completeness", "reasoning", "alignment")
-
-def parse_scores(text: str) -> pd.Series:
-    """
-    Robust parser for judge output.
-
-    Accepts formats like:
-      relevance=4, completeness=5, reasoning=4, alignment=3
-      relevance: 4 | completeness: 5 | reasoning: 4 | alignment: 3
-    """
-    t = str(text).lower()
-
-    # allow ":" or "=", allow spaces, accept single digit
-    pairs = re.findall(
-        r"(relevance|completeness|reasoning|alignment)\s*[:=]\s*([0-9])",
-        t
-    )
-    d = {k: int(v) for k, v in pairs}
-
-    # fill missing keys with 0
-    for k in SCORE_KEYS:
-        d.setdefault(k, 0)
-
-    return pd.Series(d)
-
-
-def attach_judge_scores(df: pd.DataFrame, raw_col: str, prefix: str) -> pd.DataFrame:
-    """Attach parsed judge score columns to df."""
-    if raw_col not in df.columns:
-        # keep analysis running even if a judge column is missing
+    def parse_judge_scores_any(judge_text: str):
+        text = str(judge_text).lower()
+        pairs = re.findall(r"(relevance|completeness|reasoning|alignment)\s*[:=]\s*([0-9])", text)
+        d = {k: int(v) for k, v in pairs}
         for k in SCORE_KEYS:
-            df[f"{prefix}_{k}"] = 0
-        return df
+            d.setdefault(k, 0)
+        return d
 
-    parsed = df[raw_col].apply(parse_scores).add_prefix(f"{prefix}_")
-    return pd.concat([df, parsed], axis=1)
+    def judge_score(raw_text: str) -> float:
+        """
+        Returns ONE judge score by averaging the 4 rubric dimensions.
+        If parsing fails, returns 1.0 (conservative minimum on visible scale).
+        """
+        d = parse_judge_scores_any(raw_text)
+        vals = []
+        for k in SCORE_KEYS:
+            v = d.get(k, 0)
+            try:
+                v = int(v)
+            except Exception:
+                v = 0
+            if 1 <= v <= 5:
+                vals.append(v)
+        if not vals:
+            return 1.0
+        return float(sum(vals) / len(vals))
 
+    def attach_unified_score(scores: pd.DataFrame) -> pd.DataFrame:
+        """
+        Adds:
+          - Judge LLaMA
+          - Judge Mistral
+          - Judge Average
+          - Semantic Similarity
+          - TF-IDF Similarity
+          - Skill Coverage
+          - Length Score
+          - Overall Score  (weighted average on same internal 1–5 scale)
+        """
+        # ---- Judges ----
+        if "judge_raw_llama" in scores.columns:
+            scores["Judge LLaMA"] = scores["judge_raw_llama"].apply(judge_score)
+        else:
+            scores["Judge LLaMA"] = 1.0
 
-def mean_quality(df: pd.DataFrame, prefix: str) -> pd.Series:
-    cols = [f"{prefix}_{k}" for k in SCORE_KEYS]
-    for c in cols:
-        if c not in df.columns:
-            df[c] = 0
-    return df[cols].mean(axis=1)
+        if "judge_raw_mistral" in scores.columns:
+            scores["Judge Mistral"] = scores["judge_raw_mistral"].apply(judge_score)
+        else:
+            scores["Judge Mistral"] = 1.0
 
+        # Judge Average (don’t punish if one missing)
+        has_llama = scores["Judge LLaMA"].notna()
+        has_mistral = scores["Judge Mistral"].notna()
+        both = has_llama & has_mistral
 
-# ============================================================
-# Main analysis
-# ============================================================
+        scores["Judge Average"] = scores[["Judge LLaMA", "Judge Mistral"]].mean(axis=1)
+        scores.loc[~both, "Judge Average"] = scores.loc[~both, ["Judge LLaMA", "Judge Mistral"]].max(axis=1)
 
-def main() -> None:
-    if not INPUT.exists():
-        print(f"[ERROR] Input not found: {INPUT}")
-        sys.exit(1)
+        # ---- Metrics: 0–1 -> Score ----
+        if "semantic_similarity" in scores.columns:
+            scores["Semantic Similarity"] = scores["semantic_similarity"].apply(metric_0to1_to_score)
+        else:
+            scores["Semantic Similarity"] = 1.0
 
-    df = pd.read_csv(INPUT)
-    df = normalize_columns(df)
+        if "tfidf_similarity" in scores.columns:
+            scores["TF-IDF Similarity"] = scores["tfidf_similarity"].apply(metric_0to1_to_score)
+        else:
+            scores["TF-IDF Similarity"] = 1.0
 
-    # -------------------------
-    # Parse judge scores
-    # -------------------------
-    df = attach_judge_scores(df, raw_col="judge_raw_llama", prefix="llama")
-    df = attach_judge_scores(df, raw_col="judge_raw_mistral", prefix="mistral")
-    print("Parsed scores for both judges ✔")
+        if "skill_coverage" in scores.columns:
+            scores["Skill Coverage"] = scores["skill_coverage"].apply(metric_0to1_to_score)
+        else:
+            scores["Skill Coverage"] = 1.0
 
-    # -------------------------
-    # Quality per judge
-    # -------------------------
-    df["quality_llama"] = mean_quality(df, "llama")
-    df["quality_mistral"] = mean_quality(df, "mistral")
-    df["quality_avg_judges"] = df[["quality_llama", "quality_mistral"]].mean(axis=1)
+        # ---- Length: robust score ----
+        if "length" in scores.columns:
+            scores["Length Score"] = robust_length_to_score(scores["length"])
+        else:
+            scores["Length Score"] = 3.0
 
-    # sanity check (avoid silent parsing failure)
-    if df["quality_llama"].mean() == 0 and df["quality_mistral"].mean() == 0:
-        raise ValueError(
-            "Both judge qualities are 0. Parsing likely failed. "
-            "Check judge_raw_llama / judge_raw_mistral formatting in scores_combined.csv."
+        # ---- Overall Score: weighted average (all components already 1–5) ----
+        components = list(WEIGHTS.keys())
+        total_w = float(sum(WEIGHTS.values())) if WEIGHTS else 0.0
+        if total_w <= 0:
+            scores["Overall Score"] = 1.0
+            return scores
+
+        # Ensure numeric + clamp components to 1–5
+        for c in components:
+            scores[c] = pd.to_numeric(scores[c], errors="coerce").fillna(1.0).clip(1.0, 5.0)
+
+        overall = 0.0
+        for c, w in WEIGHTS.items():
+            overall += (w / total_w) * scores[c]
+
+        scores["Overall Score"] = overall.clip(1.0, 5.0)
+        return scores
+
+    # -------------------------------------------------
+    # Header + Sidebar
+    # -------------------------------------------------
+    st.header("Static Research Pipeline")
+
+    with st.sidebar:
+        step = st.radio("Project Flow", [
+            "1. Career Questions",
+            "2. Prompt Components",
+            "4. What Goes Into the LLM",
+            "5. LLM Output",
+            "6. Automated Evaluation",
+            "7. Analysis & Findings",
+        ])
+        judge_view = st.radio("Show raw judge text", ["LLaMA", "Mistral"])
+
+    judge_col = "judge_raw_llama" if judge_view == "LLaMA" else "judge_raw_mistral"
+
+    # -------------------------------------------------
+    # 1. Questions
+    # -------------------------------------------------
+    if step == "1. Career Questions":
+        questions = pd.read_csv(ROOT / "data/questions/dev_questions.csv")
+        st.dataframe(questions.reset_index(drop=True), use_container_width=True)
+
+    # -------------------------------------------------
+    # 2. Prompt Components
+    # -------------------------------------------------
+    elif step == "2. Prompt Components":
+        st.subheader("Prompt Components")
+        COMPONENTS_DIR = ROOT / "prompts/components"
+
+        def show_component(title, filename):
+            path = COMPONENTS_DIR / filename
+            st.markdown(f"### {title}")
+            st.code(path.read_text() if path.exists() else "File not found")
+
+        show_component("C1 Role", "C1_role.txt")
+        show_component("C2 Task", "C2_task.txt")
+        show_component("C3 Grounding", "C3_grounding_on.txt")
+        show_component("C4 Reasoning", "C4_reasoning_on.txt")
+        show_component("C5 Output", "C5_output.txt")
+        show_component("C6 Constraints", "C6_constraints_on.txt")
+        show_component("C7 Style", "C7_style.txt")
+
+    # -------------------------------------------------
+    # 4. Prompt Conditions
+    # -------------------------------------------------
+    elif step == "4. What Goes Into the LLM":
+        st.table(pd.DataFrame(
+            conditions,
+            columns=["Prompt ID", "Grounding", "Reasoning", "Constraints"]
+        ))
+
+    # -------------------------------------------------
+    # 5. LLM Output
+    # -------------------------------------------------
+    elif step == "5. LLM Output":
+        scores = pd.read_csv(ROOT / "evaluation/scores_combined.csv")
+        questions = pd.read_csv(ROOT / "data/questions/dev_questions.csv")
+
+        q_map = dict(zip(questions.question_id, questions.question_text))
+        qid = st.selectbox(
+            "Select question",
+            questions.question_id,
+            format_func=lambda q: f"{q}: {q_map[q]}"
         )
 
-    # -------------------------
-    # Judge agreement
-    # -------------------------
-    corr = df["quality_llama"].corr(df["quality_mistral"])
-    print(f"\nJudge agreement (Pearson r): {corr:.3f}")
+        for pid, g, r, c in conditions:
+            match = scores[
+                (scores.question_id == qid) &
+                (scores.grounding == g) &
+                (scores.reasoning == r) &
+                (scores.constraints == c)
+            ]
+            if not match.empty:
+                st.subheader(pid)
+                st.markdown(match.iloc[0]["response"])
 
-    group_keys = ["grounding", "reasoning_flag", "constraints_flag"]
+    # -------------------------------------------------
+    # 6. Automated Evaluation (ONE score + clear label)
+    # -------------------------------------------------
+    elif step == "6. Automated Evaluation":
+        scores = pd.read_csv(ROOT / "evaluation/scores_combined.csv")
+        scores = attach_unified_score(scores)
 
-    # ============================================================
-    # Best prompt per job category (per judge)
-    # ============================================================
-    print("\n=== BEST PROMPT PER JOB CATEGORY (LLAMA) ===")
-    best_llama = (
-        df.groupby(["job_category"] + group_keys, as_index=False)["quality_llama"]
-          .mean()
-          .sort_values("quality_llama", ascending=False)
-    )
-    print(best_llama.groupby("job_category", as_index=False).head(1).to_string(index=False))
+        questions = pd.read_csv(ROOT / "data/questions/dev_questions.csv")
+        q_map = dict(zip(questions.question_id, questions.question_text))
+        qid = st.selectbox(
+            "Select question",
+            questions.question_id,
+            format_func=lambda q: f"{q}: {q_map[q]}"
+        )
 
-    print("\n=== BEST PROMPT PER JOB CATEGORY (MISTRAL) ===")
-    best_mistral = (
-        df.groupby(["job_category"] + group_keys, as_index=False)["quality_mistral"]
-          .mean()
-          .sort_values("quality_mistral", ascending=False)
-    )
-    print(best_mistral.groupby("job_category", as_index=False).head(1).to_string(index=False))
+        rows = []
+        q_data = scores[scores.question_id == qid]
 
-    # ============================================================
-    # Best prompt overall (per judge + combined)
-    # ============================================================
-    print("\n=== BEST PROMPT OVERALL (LLAMA) ===")
-    best_overall_llama = (
-        df.groupby(group_keys)["quality_llama"].mean()
-          .sort_values(ascending=False)
-          .head(10)
-    )
-    print(best_overall_llama)
+        for pid, g, r, c in conditions:
+            m = q_data[
+                (q_data.grounding == g) &
+                (q_data.reasoning == r) &
+                (q_data.constraints == c)
+            ]
+            if not m.empty:
+                r0 = m.iloc[0]
+                rows.append({
+                    "Prompt": pid,
+                    "Grounding": g,
+                    "Reasoning": r,
+                    "Constraints": c,
+                    "Overall Score": round(float(r0.get("Overall Score", 1.0)), 3),
 
-    print("\n=== BEST PROMPT OVERALL (MISTRAL) ===")
-    best_overall_mistral = (
-        df.groupby(group_keys)["quality_mistral"].mean()
-          .sort_values(ascending=False)
-          .head(10)
-    )
-    print(best_overall_mistral)
+                    # breakdown (still internal 1–5, but labels are clean)
+                    "Judge Average": round(float(r0.get("Judge Average", 1.0)), 3),
+                    "Semantic Similarity": round(float(r0.get("Semantic Similarity", 1.0)), 3),
+                    "TF-IDF Similarity": round(float(r0.get("TF-IDF Similarity", 1.0)), 3),
+                    "Skill Coverage": round(float(r0.get("Skill Coverage", 1.0)), 3),
+                    "Length Score": round(float(r0.get("Length Score", 3.0)), 3),
 
-    print("\n=== BEST PROMPT OVERALL (COMBINED JUDGES) ===")
-    best_overall_combined = (
-        df.groupby(group_keys)["quality_avg_judges"].mean()
-          .sort_values(ascending=False)
-          .head(10)
-    )
-    print(best_overall_combined)
+                    f"{judge_view}_raw": r0.get(judge_col, ""),
+                })
 
-    # ============================================================
-    # Component effects (per judge)
-    # ============================================================
-    print("\n=== COMPONENT EFFECTS (LLAMA) ===")
-    print("\nGrounding:")
-    print(df.groupby("grounding")["quality_llama"].mean())
-    print("\nReasoning:")
-    print(df.groupby("reasoning_flag")["quality_llama"].mean())
-    print("\nConstraints:")
-    print(df.groupby("constraints_flag")["quality_llama"].mean())
+        st.dataframe(pd.DataFrame(rows).reset_index(drop=True), use_container_width=True)
 
-    print("\n=== COMPONENT EFFECTS (MISTRAL) ===")
-    print("\nGrounding:")
-    print(df.groupby("grounding")["quality_mistral"].mean())
-    print("\nReasoning:")
-    print(df.groupby("reasoning_flag")["quality_mistral"].mean())
-    print("\nConstraints:")
-    print(df.groupby("constraints_flag")["quality_mistral"].mean())
+        with st.expander("Scoring weights (transparent)"):
+            st.json(WEIGHTS)
 
-    # ============================================================
-    # Judge disagreements (FIXED)
-    # ============================================================
-    df["judge_gap"] = df["quality_llama"] - df["quality_mistral"]
-    df["abs_gap"] = df["judge_gap"].abs()
+    # -------------------------------------------------
+    # 7. Analysis & Findings (ONE score everywhere)
+    # -------------------------------------------------
+    elif step == "7. Analysis & Findings":
+        scores = pd.read_csv(ROOT / "evaluation" / "scores_combined.csv")
 
-    print("\n=== LARGEST JUDGE DISAGREEMENTS ===")
-    top_disagree = (
-        df.sort_values("abs_gap", ascending=False)
-          .head(10)[[
-              "job_category",
-              "grounding",
-              "reasoning_flag",
-              "constraints_flag",
-              "quality_llama",
-              "quality_mistral",
-              "judge_gap",
-          ]]
-    )
-    print(top_disagree.to_string(index=False))
+        # Normalize naming
+        if "reasoning_flag" not in scores.columns and "reasoning" in scores.columns:
+            scores = scores.rename(columns={"reasoning": "reasoning_flag"})
+        if "constraints_flag" not in scores.columns and "constraints" in scores.columns:
+            scores = scores.rename(columns={"constraints": "constraints_flag"})
 
-    # ============================================================
-    # Save outputs (CSV summaries for thesis / plots)
-    # ============================================================
+        if "reasoning_flag" not in scores.columns:
+            scores["reasoning_flag"] = 0
+        if "constraints_flag" not in scores.columns:
+            scores["constraints_flag"] = 0
+        if "grounding" not in scores.columns:
+            scores["grounding"] = "OFF"
+        if "job_category" not in scores.columns:
+            scores["job_category"] = "unknown"
 
-    # Overall descriptive summary
-    keep_cols = [
-        "job_category", "grounding", "reasoning_flag", "constraints_flag",
-        "quality_llama", "quality_mistral", "quality_avg_judges",
-        "length", "skill_coverage", "tfidf_similarity", "semantic_similarity"
-    ]
-    for c in keep_cols:
-        if c not in df.columns:
-            df[c] = pd.NA
+        scores = attach_unified_score(scores)
 
-    df[keep_cols].describe(include="all").to_csv(OUTDIR / "summary_overall.csv")
-    print(f"\n[OK] Wrote: {OUTDIR / 'summary_overall.csv'}")
-
-    # Best overall tables
-    (
-        df.groupby(group_keys, as_index=False)["quality_llama"].mean()
-          .sort_values("quality_llama", ascending=False)
-          .to_csv(OUTDIR / "best_overall_per_judge_llama.csv", index=False)
-    )
-    (
-        df.groupby(group_keys, as_index=False)["quality_mistral"].mean()
-          .sort_values("quality_mistral", ascending=False)
-          .to_csv(OUTDIR / "best_overall_per_judge_mistral.csv", index=False)
-    )
-    (
-        df.groupby(group_keys, as_index=False)["quality_avg_judges"].mean()
-          .sort_values("quality_avg_judges", ascending=False)
-          .to_csv(OUTDIR / "best_overall_combined.csv", index=False)
-    )
-
-    print(f"[OK] Wrote: {OUTDIR / 'best_overall_per_judge_llama.csv'}")
-    print(f"[OK] Wrote: {OUTDIR / 'best_overall_per_judge_mistral.csv'}")
-    print(f"[OK] Wrote: {OUTDIR / 'best_overall_combined.csv'}")
-
-    # Best per job category (top-1)
-    (
-        df.groupby(["job_category"] + group_keys, as_index=False)["quality_llama"].mean()
-          .sort_values(["job_category", "quality_llama"], ascending=[True, False])
-          .groupby("job_category", as_index=False)
-          .head(1)
-          .to_csv(OUTDIR / "best_per_job_category_llama.csv", index=False)
-    )
-    (
-        df.groupby(["job_category"] + group_keys, as_index=False)["quality_mistral"].mean()
-          .sort_values(["job_category", "quality_mistral"], ascending=[True, False])
-          .groupby("job_category", as_index=False)
-          .head(1)
-          .to_csv(OUTDIR / "best_per_job_category_mistral.csv", index=False)
-    )
-
-    print(f"[OK] Wrote: {OUTDIR / 'best_per_job_category_llama.csv'}")
-    print(f"[OK] Wrote: {OUTDIR / 'best_per_job_category_mistral.csv'}")
-
-    # Component effects tables
-    component_effects_llama = pd.concat([
-        df.groupby("grounding", as_index=False)["quality_llama"].mean()
-          .rename(columns={"grounding": "value", "quality_llama": "quality"})
-          .assign(component="grounding")[["component", "value", "quality"]],
-        df.groupby("reasoning_flag", as_index=False)["quality_llama"].mean()
-          .rename(columns={"reasoning_flag": "value", "quality_llama": "quality"})
-          .assign(component="reasoning")[["component", "value", "quality"]],
-        df.groupby("constraints_flag", as_index=False)["quality_llama"].mean()
-          .rename(columns={"constraints_flag": "value", "quality_llama": "quality"})
-          .assign(component="constraints")[["component", "value", "quality"]],
-    ], ignore_index=True)
-
-    component_effects_mistral = pd.concat([
-        df.groupby("grounding", as_index=False)["quality_mistral"].mean()
-          .rename(columns={"grounding": "value", "quality_mistral": "quality"})
-          .assign(component="grounding")[["component", "value", "quality"]],
-        df.groupby("reasoning_flag", as_index=False)["quality_mistral"].mean()
-          .rename(columns={"reasoning_flag": "value", "quality_mistral": "quality"})
-          .assign(component="reasoning")[["component", "value", "quality"]],
-        df.groupby("constraints_flag", as_index=False)["quality_mistral"].mean()
-          .rename(columns={"constraints_flag": "value", "quality_mistral": "quality"})
-          .assign(component="constraints")[["component", "value", "quality"]],
-    ], ignore_index=True)
-
-    component_effects_llama.to_csv(OUTDIR / "component_effects_llama.csv", index=False)
-    component_effects_mistral.to_csv(OUTDIR / "component_effects_mistral.csv", index=False)
-
-    print(f"[OK] Wrote: {OUTDIR / 'component_effects_llama.csv'}")
-    print(f"[OK] Wrote: {OUTDIR / 'component_effects_mistral.csv'}")
-
-    # Disagreements CSV (top 10)
-    top_disagree.to_csv(OUTDIR / "judge_disagreements_top10.csv", index=False)
-    print(f"[OK] Wrote: {OUTDIR / 'judge_disagreements_top10.csv'}")
-
-    print("\nDONE ✔ Analysis complete.")
-    print(f"Outputs saved in: {OUTDIR}")
+        # Judge agreement is diagnostic (useful, not part of “quality”)
+        corr = scores["Judge LLaMA"].corr(scores["Judge Mistral"])
+        if pd.isna(corr):
+            corr = 0.0
+        st.metric("Judge Agreement (Pearson r)", f"{corr:.3f}")
 
 
-if __name__ == "__main__":
-    main()
+        # Best prompt per job category
+        st.subheader("Best Prompt per Job Category")
+        best_job = (
+            scores.groupby(["job_category", "grounding", "reasoning_flag", "constraints_flag"], as_index=False)[
+                ["Overall Score"]
+            ]
+            .mean()
+            .sort_values("Overall Score", ascending=False)
+        )
+        st.dataframe(
+            best_job.groupby("job_category", as_index=False).head(1).reset_index(drop=True),
+            use_container_width=True
+        )
+
+        # Best prompt overall
+        st.subheader("Best Prompt Overall ")
+        best_overall = (
+            scores.groupby(["grounding", "reasoning_flag", "constraints_flag"], as_index=False)[
+                ["Overall Score"]
+            ]
+            .mean()
+            .sort_values("Overall Score", ascending=False)
+        )
+        st.dataframe(best_overall.head(10).reset_index(drop=True), use_container_width=True)
+
+        # Component impact charts (Overall Score)
+        st.subheader("Component Impact on Overall Score")
+
+        grounding_chart = alt.Chart(
+            scores.groupby("grounding", as_index=False)["Overall Score"].mean()
+        ).mark_bar().encode(
+            x="grounding:N",
+            y="Overall Score:Q",
+            tooltip=["grounding", "Overall Score"]
+        ).properties(title="Effect of Grounding")
+
+        reasoning_chart = alt.Chart(
+            scores.groupby("reasoning_flag", as_index=False)["Overall Score"].mean()
+        ).mark_bar().encode(
+            x="reasoning_flag:N",
+            y="Overall Score:Q",
+            tooltip=["reasoning_flag", "Overall Score"]
+        ).properties(title="Effect of Reasoning")
+
+        constraints_chart = alt.Chart(
+            scores.groupby("constraints_flag", as_index=False)["Overall Score"].mean()
+        ).mark_bar().encode(
+            x="constraints_flag:N",
+            y="Overall Score:Q",
+            tooltip=["constraints_flag", "Overall Score"]
+        ).properties(title="Effect of Constraints")
+
+        st.altair_chart(grounding_chart, use_container_width=True)
+        st.altair_chart(reasoning_chart, use_container_width=True)
+        st.altair_chart(constraints_chart, use_container_width=True)
+
+        # Judge scatter (diagnostic)
+        st.subheader("Judge Agreement Scatter")
+        scatter = alt.Chart(scores).mark_circle(size=60).encode(
+            x="Judge LLaMA:Q",
+            y="Judge Mistral:Q",
+            tooltip=["job_category", "grounding", "reasoning_flag", "constraints_flag", "Overall Score"]
+        ).properties(title="LLaMA vs Mistral Judge Scores")
+
+        st.altair_chart(scatter, use_container_width=True)
+
+        # Global ranking
+        st.subheader("Global Prompt Ranking")
+        ranking = best_overall.copy()
+        ranking["config"] = (
+            "G=" + ranking["grounding"].astype(str) +
+            " | R=" + ranking["reasoning_flag"].astype(str) +
+            " | C=" + ranking["constraints_flag"].astype(str)
+        )
+
+        rank_chart = alt.Chart(ranking.head(10)).mark_bar().encode(
+            x="Overall Score:Q",
+            y=alt.Y("config:N", sort="-x"),
+            tooltip=["Overall Score", "config"]
+        ).properties(title="Top Prompt Configurations Overall")
+
+        st.altair_chart(rank_chart, use_container_width=True)
+
+        with st.expander("Show raw scores_combined.csv (debug)"):
+            st.dataframe(scores.head(200), use_container_width=True)
