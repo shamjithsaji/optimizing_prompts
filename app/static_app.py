@@ -228,7 +228,7 @@ def run_static_app():
         # =========================================================
         # Grounding Metrics Overview (Semantic is visible here)
         # =========================================================
-        st.subheader("📌 Grounding Metrics Overview (Mean by Grounding)")
+        st.subheader("Grounding Metrics Overview ")
 
         metric_cols = ["skill_coverage", "tfidf_similarity", "semantic_similarity", "length"]
         existing_metrics = [c for c in metric_cols if c in scores.columns]
@@ -241,22 +241,11 @@ def run_static_app():
         else:
             st.info("No grounding metric columns found in scores_combined.csv")
 
-        # Semantic chart (if available)
-        if "semantic_similarity" in scores.columns:
-            st.subheader("🧠 Semantic Similarity (SBERT) by Grounding")
-            sem_chart = alt.Chart(
-                scores.groupby("grounding", as_index=False)["semantic_similarity"].mean()
-            ).mark_bar().encode(
-                x="grounding:N",
-                y="semantic_similarity:Q",
-                tooltip=["grounding", "semantic_similarity"]
-            ).properties(title="Average SBERT Semantic Similarity")
-            st.altair_chart(sem_chart, use_container_width=True)
 
         # =========================================================
         # Best prompt per job category
         # =========================================================
-        st.subheader("🏆 Best Prompt per Job Category (Combined Judges)")
+        st.subheader(" Best Prompt per Job Category ")
 
         best_job = (
             scores.groupby(["job_category", "grounding", "reasoning_flag", "constraints_flag"], as_index=False)[
@@ -274,7 +263,7 @@ def run_static_app():
         # =========================================================
         # Best prompt overall
         # =========================================================
-        st.subheader("🥇 Best Prompt Overall (Combined Judges)")
+        st.subheader(" Best Prompt Overall ")
 
         best_overall = (
             scores.groupby(["grounding", "reasoning_flag", "constraints_flag"], as_index=False)[
@@ -285,34 +274,6 @@ def run_static_app():
         )
 
         st.dataframe(best_overall.head(10).reset_index(drop=True), use_container_width=True)
-
-        # =========================================================
-        # Component effects tables
-        # =========================================================
-        st.subheader("🧩 Component Effects (Mean Quality)")
-
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            st.markdown("**Grounding**")
-            st.dataframe(
-                scores.groupby("grounding", as_index=False)[["quality_llama", "quality_mistral", "avg_quality"]].mean(),
-                use_container_width=True
-            )
-
-        with col2:
-            st.markdown("**Reasoning**")
-            st.dataframe(
-                scores.groupby("reasoning_flag", as_index=False)[["quality_llama", "quality_mistral", "avg_quality"]].mean(),
-                use_container_width=True
-            )
-
-        with col3:
-            st.markdown("**Constraints**")
-            st.dataframe(
-                scores.groupby("constraints_flag", as_index=False)[["quality_llama", "quality_mistral", "avg_quality"]].mean(),
-                use_container_width=True
-            )
 
         # =========================================================
         # Component impact charts (Altair)
@@ -348,29 +309,9 @@ def run_static_app():
         st.altair_chart(constraints_chart, use_container_width=True)
 
         # =========================================================
-        # Largest judge disagreements
-        # =========================================================
-        st.subheader("⚖️ Largest Judge Disagreements")
-
-        scores["judge_gap"] = scores["quality_llama"] - scores["quality_mistral"]
-        scores["abs_gap"] = scores["judge_gap"].abs()
-
-        disagree_df = (
-            scores.sort_values("abs_gap", ascending=False)[[
-                "job_category", "grounding", "reasoning_flag", "constraints_flag",
-                "quality_llama", "quality_mistral", "judge_gap",
-                "tfidf_similarity" if "tfidf_similarity" in scores.columns else "avg_quality"
-            ]]
-            .head(10)
-            .reset_index(drop=True)
-        )
-
-        st.dataframe(disagree_df, use_container_width=True)
-
-        # =========================================================
         # Judge agreement scatter
         # =========================================================
-        st.subheader("📈 Judge Agreement Scatter")
+        st.subheader("Judge Agreement Scatter Plot")
 
         scatter = alt.Chart(scores).mark_circle(size=60).encode(
             x="quality_llama:Q",
@@ -383,7 +324,7 @@ def run_static_app():
         # =========================================================
         # Global prompt ranking chart
         # =========================================================
-        st.subheader("🏅 Global Prompt Ranking (Top Configurations)")
+        st.subheader("Global Prompt Ranking")
 
         ranking = best_overall.copy()
         ranking["config"] = (
